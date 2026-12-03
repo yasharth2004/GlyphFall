@@ -1,4 +1,8 @@
-import type { AnimationConfig, SpawnPattern } from '../types/animation';
+import type {
+  AnimationConfig,
+  AnimationRegion,
+  SpawnPattern,
+} from '../types/animation';
 import type { Particle, ParticleKinematics } from '../types/particle';
 import type { LayoutMetrics, ParsedSourceImage } from '../types/source';
 import { clamp01 } from '../utils/easing';
@@ -28,7 +32,35 @@ function getSourceSeed(source: ParsedSourceImage): number {
   );
 }
 
-function computePatternDelay(
+export function isCellInRegion(
+  region: AnimationRegion,
+  row: number,
+  col: number,
+  rows: number,
+  cols: number
+): boolean {
+  switch (region) {
+    case 'all':
+      return true;
+    case 'upper':
+      return row < rows * 0.5;
+    case 'lower':
+      return row >= rows * 0.5;
+    case 'left':
+      return col < cols * 0.5;
+    case 'right':
+      return col >= cols * 0.5;
+    case 'center':
+      return (
+        row >= rows * 0.25 &&
+        row <= rows * 0.75 &&
+        col >= cols * 0.25 &&
+        col <= cols * 0.75
+      );
+  }
+}
+
+export function computePatternDelay(
   pattern: SpawnPattern,
   row: number,
   col: number,
@@ -39,6 +71,9 @@ function computePatternDelay(
 ): number {
   const rowNorm = rows > 1 ? row / (rows - 1) : 0;
   const colNorm = cols > 1 ? col / (cols - 1) : 0;
+  const dy = (rowNorm - 0.5) * 2;
+  const dx = (colNorm - 0.5) * 2;
+  const radial = Math.min(1, Math.hypot(dx, dy) / Math.SQRT2);
 
   let ratio = randVal;
   switch (pattern) {
@@ -53,20 +88,43 @@ function computePatternDelay(
       ratio = colNorm * 0.62 + ripple * 0.26 + randVal * 0.12;
       break;
     }
+    case 'left-to-right': {
+      ratio = colNorm * 0.86 + randVal * 0.14;
+      break;
+    }
+    case 'right-to-left': {
+      ratio = (1 - colNorm) * 0.86 + randVal * 0.14;
+      break;
+    }
+    case 'top-to-bottom': {
+      ratio = rowNorm * 0.86 + randVal * 0.14;
+      break;
+    }
+    case 'bottom-to-top': {
+      ratio = (1 - rowNorm) * 0.86 + randVal * 0.14;
+      break;
+    }
+    case 'diagonal-wave': {
+      const diag = (rowNorm + colNorm) * 0.5;
+      ratio = diag * 0.86 + randVal * 0.14;
+      break;
+    }
+    case 'circular-wave': {
+      const ringWave = 0.5 + 0.5 * Math.sin(radial * Math.PI * 6);
+      ratio = radial * 0.7 + ringWave * 0.2 + randVal * 0.1;
+      break;
+    }
     case 'center-outward': {
-      const dy = (rowNorm - 0.5) * 2;
-      const dx = (colNorm - 0.5) * 2;
-      const radial = Math.min(1, Math.hypot(dx, dy) / Math.SQRT2);
       ratio = radial * 0.84 + randVal * 0.16;
+      break;
+    }
+    case 'outside-inward': {
+      ratio = (1 - radial) * 0.84 + randVal * 0.16;
       break;
     }
     case 'randomized': {
       const stratified = ((row % 4) * 4 + (col % 4)) / 15;
       ratio = randVal * 0.82 + stratified * 0.18;
-      break;
-    }
-    case 'top-to-bottom': {
-      ratio = rowNorm * 0.86 + randVal * 0.14;
       break;
     }
   }
@@ -79,6 +137,22 @@ function computeParticleKinematics(
   config: AnimationConfig,
   out: ParticleKinematics
 ): void {
+  if (config.motionStyle === 'fade') {
+    const fadeDuration = Math.max(0.45, Math.min(1.4, config.totalDuration * 0.35));
+    out.v0 = 20;
+    out.vMax = 60;
+    out.g = 100;
+    out.tCap = 0;
+    out.distCap = 0;
+    out.fallDist = 0;
+    out.settleDist = 20;
+    out.tSettleStart = 0;
+    out.settleDuration = fadeDuration;
+    out.rawFallDuration = fadeDuration;
+    out.timeScale = 1;
+    return;
+  }
+
   const spanY = Math.max(1, p.targetY - p.initialY);
   const v0 = Math.max(20, config.minFallSpeed) * p.speedMultiplier;
   const vMax = Math.max(v0, config.maxFallSpeed * p.speedMultiplier);
@@ -122,6 +196,9 @@ function computeParticleKinematics(
 export class ParticleManager {
   private particles: Particle[] = [];
   private activeTimelineDuration = 1;
+  private gridCols = 0;
+  private gridRows = 0;
+  private gridLookup = new Int32Array(0);
 
   public getParticles(): Particle[] {
     return this.particles;
@@ -133,6 +210,19 @@ export class ParticleManager {
 
   public getActiveTimelineDuration(): number {
     return this.activeTimelineDuration;
+  }
+
+  public getParticleAtCell(row: number, col: number): Particle | null {
+    if (
+      row < 0 ||
+      col < 0 ||
+      row >= this.gridRows ||
+      col >= this.gridCols
+    ) {
+      return null;
+    }
+    const idx = this.gridLookup[row * this.gridCols + col];
+    return idx >= 0 && idx < this.particles.length ? this.particles[idx] : null;
   }
 
   private getEffectiveStagger(config: AnimationConfig): number {
@@ -151,9 +241,12 @@ export class ParticleManager {
     let maxEnd = 0;
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
+      if (!p.inActiveRegion) continue;
       const end = p.rawStartDelay + p.kinematics.rawFallDuration;
       if (end > maxEnd) maxEnd = end;
     }
+
+    if (maxEnd <= 0) maxEnd = 0.5;
 
     const safeTotal = Math.max(0.4, totalDuration);
     const compression = maxEnd > safeTotal ? maxEnd / safeTotal : 1;
@@ -169,6 +262,24 @@ export class ParticleManager {
     return this.activeTimelineDuration;
   }
 
+  private rebuildGridLookup(rows: number, cols: number): void {
+    this.gridRows = rows;
+    this.gridCols = cols;
+    const size = Math.max(0, rows * cols);
+    if (this.gridLookup.length !== size) {
+      this.gridLookup = new Int32Array(size);
+    }
+    this.gridLookup.fill(-1);
+
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      const pos = p.row * cols + p.col;
+      if (pos >= 0 && pos < size) {
+        this.gridLookup[pos] = i;
+      }
+    }
+  }
+
   public buildParticles(
     source: ParsedSourceImage,
     layout: LayoutMetrics,
@@ -179,6 +290,8 @@ export class ParticleManager {
     const rows = Math.max(1, source.metadata.rows);
     const cols = Math.max(1, source.metadata.cols);
     const baseClearance = Math.max(24, layout.lineHeight * 2);
+    const centerX = layout.offsetX + (cols * layout.charWidth) * 0.5;
+    const centerY = layout.offsetY + (rows * layout.lineHeight) * 0.5;
 
     const created: Particle[] = [];
     const chars = source.characters;
@@ -210,6 +323,25 @@ export class ParticleManager {
       const speedMultiplier = 0.8 + rand() * 0.45;
       const gravityMultiplier = 0.85 + rand() * 0.35;
       const swayPhase = rand() * Math.PI * 2;
+      const burstFactor = 0.65 + rand() * 1.1;
+
+      const dx = target.x - centerX;
+      const dy = target.y - centerY;
+      const len = Math.hypot(dx, dy) || 1;
+      const radialScale = Math.max(120, config.spawnHeight * 0.85) * burstFactor;
+      const explosionOffsetX =
+        (dx / len) * radialScale + (rand() * 2 - 1) * 45;
+      const explosionOffsetY =
+        (dy / len) * radialScale + (rand() * 2 - 1) * 45;
+
+      const inActiveRegion = isCellInRegion(
+        config.region,
+        cell.row,
+        cell.col,
+        rows,
+        cols
+      );
+
       const kinematics = createDefaultKinematics();
 
       const particle = createParticle({
@@ -224,11 +356,17 @@ export class ParticleManager {
         speedMultiplier,
         gravityMultiplier,
         swayPhase,
+        explosionOffsetX,
+        explosionOffsetY,
+        inActiveRegion,
         scaledFontSize: layout.scaledFontSize,
         kinematics,
       });
 
       computeParticleKinematics(particle, config, kinematics);
+      if (!inActiveRegion) {
+        snapParticleToTarget(particle, false);
+      }
       created.push(particle);
     }
 
@@ -238,6 +376,7 @@ export class ParticleManager {
     });
 
     this.particles = created;
+    this.rebuildGridLookup(rows, cols);
     this.normalizeTimeline(config.totalDuration);
     return this.particles;
   }
@@ -292,12 +431,26 @@ export class ParticleManager {
         effectiveStagger
       );
 
-      // Consume the remaining random calls matching buildParticles order
+      // Consume remaining random calls in consistent order
+      rand();
+      rand();
+      rand();
       rand();
       rand();
       rand();
 
+      p.inActiveRegion = isCellInRegion(
+        config.region,
+        p.row,
+        p.col,
+        rows,
+        cols
+      );
+
       computeParticleKinematics(p, config, p.kinematics);
+      if (!p.inActiveRegion) {
+        snapParticleToTarget(p, false);
+      }
     }
 
     this.normalizeTimeline(config.totalDuration);

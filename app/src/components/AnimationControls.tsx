@@ -1,32 +1,27 @@
-import { useRef } from 'react';
 import {
+  MOTION_STYLE_OPTIONS,
   SPAWN_PATTERN_OPTIONS,
+  type MotionStyle,
   type PlaybackState,
   type SpawnPattern,
 } from '../types/animation';
 
 export type ViewMode = 'canvas' | 'split' | 'html';
 
-export interface SampleOption {
-  id: string;
-  label: string;
-  url: string;
-}
-
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2, 3];
 
 export interface AnimationControlsProps {
-  samples: SampleOption[];
-  activeSampleId: string;
-  isLoading: boolean;
-  onSelectSample: (sample: SampleOption) => void;
-  onUploadFile: (file: File) => void;
   viewMode: ViewMode;
   onChangeViewMode: (mode: ViewMode) => void;
   playbackState: PlaybackState;
+  motionStyle: MotionStyle;
   pattern: SpawnPattern;
   speed: number;
   hasParticles: boolean;
+  inspectEnabled: boolean;
+  onToggleInspect: () => void;
+  isPresentationMode: boolean;
+  onExitPresentation: () => void;
   onPlay: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -34,6 +29,7 @@ export interface AnimationControlsProps {
   onReverse: () => void;
   onReset: () => void;
   onSkipToEnd: () => void;
+  onChangeMotionStyle: (style: MotionStyle) => void;
   onChangePattern: (pattern: SpawnPattern) => void;
   onChangeSpeed: (speed: number) => void;
   settingsOpen: boolean;
@@ -41,17 +37,17 @@ export interface AnimationControlsProps {
 }
 
 export function AnimationControls({
-  samples,
-  activeSampleId,
-  isLoading,
-  onSelectSample,
-  onUploadFile,
   viewMode,
   onChangeViewMode,
   playbackState,
+  motionStyle,
   pattern,
   speed,
   hasParticles,
+  inspectEnabled,
+  onToggleInspect,
+  isPresentationMode,
+  onExitPresentation,
   onPlay,
   onPause,
   onResume,
@@ -59,12 +55,12 @@ export function AnimationControls({
   onReverse,
   onReset,
   onSkipToEnd,
+  onChangeMotionStyle,
   onChangePattern,
   onChangeSpeed,
   settingsOpen,
   onToggleSettings,
 }: AnimationControlsProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isCanvasMode = viewMode === 'canvas';
   const isRunning =
     playbackState === 'playing' || playbackState === 'reversing';
@@ -72,8 +68,58 @@ export function AnimationControls({
   const isIdle = playbackState === 'idle';
   const isCompleted = playbackState === 'completed';
 
+  if (isPresentationMode) {
+    return (
+      <nav
+        className="hud-bar presentation-bar"
+        aria-label="Presentation playback controls"
+      >
+        <button
+          type="button"
+          className={`hud-btn ${isIdle ? 'primary' : ''}`}
+          disabled={!hasParticles || playbackState === 'playing'}
+          onClick={onPlay}
+        >
+          Play
+        </button>
+        <button
+          type="button"
+          className="hud-btn"
+          disabled={!isRunning}
+          onClick={onPause}
+        >
+          Pause
+        </button>
+        <button
+          type="button"
+          className={`hud-btn ${isPaused ? 'primary' : ''}`}
+          disabled={!isPaused}
+          onClick={onResume}
+        >
+          Resume
+        </button>
+        <button
+          type="button"
+          className="hud-btn"
+          disabled={!hasParticles}
+          onClick={onRestart}
+        >
+          Restart
+        </button>
+        <button
+          type="button"
+          className="hud-btn"
+          onClick={onExitPresentation}
+          title="Exit presentation mode (Esc)"
+        >
+          Exit (Esc)
+        </button>
+      </nav>
+    );
+  }
+
   return (
-    <nav className="hud-bar" aria-label="Animation and source controls">
+    <nav className="hud-bar" aria-label="Animation and view controls">
       {isCanvasMode && (
         <>
           <div className="hud-group" role="group" aria-label="Playback controls">
@@ -151,6 +197,22 @@ export function AnimationControls({
 
           <div className="hud-group">
             <label className="select-control">
+              <span>Motion</span>
+              <select
+                value={motionStyle}
+                onChange={(e) =>
+                  onChangeMotionStyle(e.target.value as MotionStyle)
+                }
+                aria-label="Motion style"
+              >
+                {MOTION_STYLE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="select-control">
               <span>Pattern</span>
               <select
                 value={pattern}
@@ -184,44 +246,6 @@ export function AnimationControls({
         </>
       )}
 
-      <div className="hud-group" role="group" aria-label="Source files">
-        {samples.map((sample) => (
-          <button
-            key={sample.id}
-            type="button"
-            disabled={isLoading}
-            className={`hud-btn ${activeSampleId === sample.id ? 'active' : ''}`}
-            onClick={() => onSelectSample(sample)}
-          >
-            {sample.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          disabled={isLoading}
-          className="hud-btn"
-          onClick={() => fileInputRef.current?.click()}
-        >
-          Load HTML…
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".html,.htm,text/html"
-          hidden
-          aria-label="Upload HTML ASCII file"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) {
-              onUploadFile(file);
-              e.target.value = '';
-            }
-          }}
-        />
-      </div>
-
-      <span className="hud-divider" aria-hidden="true" />
-
       <div className="hud-group" role="group" aria-label="View mode">
         <button
           type="button"
@@ -247,6 +271,18 @@ export function AnimationControls({
       </div>
 
       <span className="hud-divider" aria-hidden="true" />
+
+      {isCanvasMode && (
+        <button
+          type="button"
+          className={`hud-btn ${inspectEnabled ? 'active' : ''}`}
+          aria-pressed={inspectEnabled}
+          title="Inspect characters on hover/tap (I)"
+          onClick={onToggleInspect}
+        >
+          Inspect
+        </button>
+      )}
 
       <button
         type="button"

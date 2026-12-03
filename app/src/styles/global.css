@@ -25,8 +25,49 @@ body,
   height: 100%;
   background: #000000;
   display: flex;
+  flex-direction: column;
+}
+
+.workspace-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.app-shell.presentation {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.info-banner {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: min(600px, calc(100vw - 32px));
+  padding: 8px 13px;
+  background: rgba(14, 16, 20, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11px;
+  display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 12px;
+}
+
+.info-banner button {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
 .drop-overlay {

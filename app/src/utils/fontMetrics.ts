@@ -1,3 +1,4 @@
+import type { AppearanceConfig } from '../types/animation';
 import type {
   FontMetrics,
   LayoutMetrics,
@@ -130,10 +131,15 @@ export function computeLayoutMetrics(
   metadata: SourceMetadata,
   viewportWidth: number,
   viewportHeight: number,
-  viewportMargin = 24
+  viewportMargin = 24,
+  appearance?: AppearanceConfig
 ): LayoutMetrics {
+  const effectiveFontFamily =
+    appearance && appearance.fontFamily !== 'source'
+      ? appearance.fontFamily
+      : metadata.fontFamily;
   const baseMetrics = measureSourceFontMetrics(
-    metadata.fontFamily,
+    effectiveFontFamily,
     metadata.fontSize,
     metadata.fontWeight
   );
@@ -141,9 +147,12 @@ export function computeLayoutMetrics(
   const safeViewportW = Math.max(1, viewportWidth);
   const safeViewportH = Math.max(1, viewportHeight);
 
+  const spacingScale = appearance?.spacingScale ?? 1;
+  const sizeScale = appearance?.sizeScale ?? 1;
+
   const pad: ParsedPadding = metadata.padding;
-  const gridWidth = metadata.cols * baseMetrics.charWidth;
-  const gridHeight = metadata.rows * baseMetrics.lineHeight;
+  const gridWidth = metadata.cols * baseMetrics.charWidth * spacingScale;
+  const gridHeight = metadata.rows * baseMetrics.lineHeight * spacingScale;
 
   const naturalWidth = Math.max(1, gridWidth + pad.left + pad.right);
   const naturalHeight = Math.max(1, gridHeight + pad.top + pad.bottom);
@@ -171,9 +180,9 @@ export function computeLayoutMetrics(
     contentHeight,
     naturalWidth,
     naturalHeight,
-    charWidth: baseMetrics.charWidth * scale,
-    lineHeight: baseMetrics.lineHeight * scale,
-    scaledFontSize: baseMetrics.fontSize * scale,
+    charWidth: baseMetrics.charWidth * spacingScale * scale,
+    lineHeight: baseMetrics.lineHeight * spacingScale * scale,
+    scaledFontSize: baseMetrics.fontSize * sizeScale * scale,
     padding: {
       top: pad.top * scale,
       right: pad.right * scale,

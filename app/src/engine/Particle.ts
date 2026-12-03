@@ -13,6 +13,9 @@ export interface ParticleInitParams {
   speedMultiplier: number;
   gravityMultiplier: number;
   swayPhase: number;
+  explosionOffsetX: number;
+  explosionOffsetY: number;
+  inActiveRegion: boolean;
   scaledFontSize: number;
   kinematics: ParticleKinematics;
 }
@@ -56,19 +59,27 @@ export function createParticle(params: ParticleInitParams): Particle {
     driftOffset: params.driftOffset,
     spawnOffset: params.spawnOffset,
     swayPhase: params.swayPhase,
+    explosionOffsetX: params.explosionOffsetX,
+    explosionOffsetY: params.explosionOffsetY,
+    inActiveRegion: params.inActiveRegion,
     landFlash: 0,
-    progress: 0,
+    progress: params.inActiveRegion ? 0 : 1,
     opacity: cell.opacity,
+    renderOpacity: cell.opacity,
     color: cell.color,
     fontSize: params.scaledFontSize,
     fontWeight: cell.fontWeight,
     fontFamily: cell.fontFamily,
-    state: 'waiting',
+    state: params.inActiveRegion ? 'waiting' : 'landed',
     kinematics: params.kinematics,
   };
 }
 
 export function resetParticleToSpawn(p: Particle): void {
+  if (!p.inActiveRegion) {
+    snapParticleToTarget(p, false);
+    return;
+  }
   p.currentX = p.initialX;
   p.currentY = p.initialY;
   p.prevX = p.initialX;
@@ -77,6 +88,7 @@ export function resetParticleToSpawn(p: Particle): void {
   p.velocityY = 0;
   p.landFlash = 0;
   p.progress = 0;
+  p.renderOpacity = p.opacity;
   p.state = 'waiting';
 }
 
@@ -89,5 +101,6 @@ export function snapParticleToTarget(p: Particle, triggerFlash = false): void {
   p.velocityY = 0;
   p.landFlash = triggerFlash ? 1 : 0;
   p.progress = 1;
+  p.renderOpacity = p.opacity;
   p.state = 'landed';
 }

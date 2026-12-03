@@ -3,10 +3,12 @@ import {
   type AnimationConfig,
   type AnimationStageLabel,
   type EngineSnapshot,
+  type InspectedCharacterInfo,
   type PlaybackState,
 } from '../types/animation';
 import type { LayoutMetrics, ParsedSourceImage } from '../types/source';
 import { clamp01 } from '../utils/easing';
+import { getCellTargetCoordinates } from '../utils/fontMetrics';
 import { CanvasRenderer } from './CanvasRenderer';
 import { ParticleManager } from './ParticleManager';
 import {
@@ -29,6 +31,8 @@ export class AnimationEngine {
   private config: AnimationConfig = {
     ...DEFAULT_ANIMATION_CONFIG,
     effects: { ...DEFAULT_ANIMATION_CONFIG.effects },
+    appearance: { ...DEFAULT_ANIMATION_CONFIG.appearance },
+    background: { ...DEFAULT_ANIMATION_CONFIG.background },
   };
 
   private playbackState: PlaybackState = 'idle';
@@ -40,6 +44,7 @@ export class AnimationEngine {
   private lastSnapshotEmitTs = 0;
   private lastDrawnCount = 0;
   private autoPausedByVisibility = false;
+  private inspectedCell: { row: number; col: number } | null = null;
 
   private snapshotListener: SnapshotListener | null = null;
   private frameListener: FrameRenderListener | null = null;
@@ -62,6 +67,8 @@ export class AnimationEngine {
     return {
       ...this.config,
       effects: { ...this.config.effects },
+      appearance: { ...this.config.appearance },
+      background: { ...this.config.background },
     };
   }
 
@@ -97,6 +104,7 @@ export class AnimationEngine {
     this.elapsedTime = 0;
     this.playbackState = 'idle';
     this.activeDirection = 'playing';
+    this.inspectedCell = null;
 
     this.renderer.invalidateLandedCache();
     this.particleManager.buildParticles(source, layout, this.config);
@@ -106,7 +114,7 @@ export class AnimationEngine {
       this.config,
       { suppressFlash: true }
     );
-    this.renderCurrentFrame();
+    this.renderCurrentFrame(stats);
     this.emitSnapshot(true, stats);
   }
 
@@ -125,12 +133,16 @@ export class AnimationEngine {
     }
 
     const newDuration = this.particleManager.getActiveTimelineDuration();
+    let stats: PhysicsStepStats;
     if (this.playbackState === 'completed') {
       this.elapsedTime = newDuration;
-      this.physicsEngine.snapAll(this.particleManager.getParticles());
+      stats = this.physicsEngine.snapAll(
+        this.particleManager.getParticles(),
+        this.config.appearance.opacityScale
+      );
     } else {
       this.elapsedTime = currentProgress * newDuration;
-      this.physicsEngine.evaluateAt(
+      stats = this.physicsEngine.evaluateAt(
         this.particleManager.getParticles(),
         this.elapsedTime,
         this.config,
@@ -138,7 +150,74 @@ export class AnimationEngine {
       );
     }
 
-    this.renderCurrentFrame();
+    this.renderCurrentFrame(stats);
+  }
+
+  public inspectAtPoint(
+    cssX: number,
+    cssY: number
+  ): InspectedCharacterInfo | null {
+    if (!this.source || !this.layout) return null;
+
+    const col = Math.floor(
+      (cssX - this.layout.offsetX) / this.layout.charWidth
+    );
+    const row = Math.floor(
+      (cssY - this.layout.offsetY) / this.layout.lineHeight
+    );
+
+    if (
+      row < 0 ||
+      col < 0 ||
+      row >= this.source.metadata.rows ||
+      col >= this.source.metadata.cols
+    ) {
+      this.setInspectedCell(null);
+      return null;
+    }
+
+    const rowCells = this.source.lines[row];
+    if (!rowCells || col >= rowCells.length) {
+      this.setInspectedCell(null);
+      return null;
+    }
+
+    const cell = rowCells[col];
+    const particle = this.particleManager.getParticleAtCell(row, col);
+    const target = getCellTargetCoordinates(row, col, this.layout);
+
+    this.setInspectedCell({ row, col });
+
+    return {
+      char: cell.char,
+      row,
+      col,
+      color: cell.color,
+      targetX: target.x,
+      targetY: target.y,
+      state: particle
+        ? particle.inActiveRegion
+          ? particle.state
+          : 'fixed (outside region)'
+        : cell.isWhitespace
+          ? 'whitespace'
+          : 'skipped (#000000)',
+      inActiveRegion: particle ? particle.inActiveRegion : false,
+    };
+  }
+
+  public setInspectedCell(cell: { row: number; col: number } | null): void {
+    const changed =
+      this.inspectedCell?.row !== cell?.row ||
+      this.inspectedCell?.col !== cell?.col;
+    if (!changed) return;
+    this.inspectedCell = cell;
+    if (
+      this.playbackState !== 'playing' &&
+      this.playbackState !== 'reversing'
+    ) {
+      this.renderCurrentFrame();
+    }
   }
 
   public updateConfig(partial: Partial<AnimationConfig>): void {
@@ -149,6 +228,12 @@ export class AnimationEngine {
       effects: partial.effects
         ? { ...prev.effects, ...partial.effects }
         : { ...prev.effects },
+      appearance: partial.appearance
+        ? { ...prev.appearance, ...partial.appearance }
+        : { ...prev.appearance },
+      background: partial.background
+        ? { ...prev.background, ...partial.background }
+        : { ...prev.background },
     };
     this.config = next;
 
@@ -164,13 +249,17 @@ export class AnimationEngine {
       this.particleManager.buildParticles(this.source, this.layout, next);
 
       const newDur = this.particleManager.getActiveTimelineDuration();
+      let stats: PhysicsStepStats;
       if (wasCompleted) {
         this.elapsedTime = newDur;
-        this.physicsEngine.snapAll(this.particleManager.getParticles());
+        stats = this.physicsEngine.snapAll(
+          this.particleManager.getParticles(),
+          next.appearance.opacityScale
+        );
         this.playbackState = 'completed';
       } else {
         this.elapsedTime = progress * newDur;
-        this.physicsEngine.evaluateAt(
+        stats = this.physicsEngine.evaluateAt(
           this.particleManager.getParticles(),
           this.elapsedTime,
           next,
@@ -178,18 +267,21 @@ export class AnimationEngine {
         );
       }
 
-      this.renderCurrentFrame();
-      this.emitSnapshot(true);
+      this.renderCurrentFrame(stats);
+      this.emitSnapshot(true, stats);
       return;
     }
 
     const kinematicsChanged =
+      prev.motionStyle !== next.motionStyle ||
       prev.pattern !== next.pattern ||
+      prev.region !== next.region ||
       prev.gravity !== next.gravity ||
       prev.minFallSpeed !== next.minFallSpeed ||
       prev.maxFallSpeed !== next.maxFallSpeed ||
       prev.spawnHeight !== next.spawnHeight ||
       prev.horizontalDrift !== next.horizontalDrift ||
+      prev.windStrength !== next.windStrength ||
       prev.staggerDelay !== next.staggerDelay ||
       prev.totalDuration !== next.totalDuration;
 
@@ -201,30 +293,42 @@ export class AnimationEngine {
       this.particleManager.applyConfig(this.source, this.layout, next);
 
       const newDur = this.particleManager.getActiveTimelineDuration();
+      let stats: PhysicsStepStats;
       if (this.playbackState === 'completed') {
         this.elapsedTime = newDur;
-        this.physicsEngine.snapAll(this.particleManager.getParticles());
+        stats = this.physicsEngine.snapAll(
+          this.particleManager.getParticles(),
+          next.appearance.opacityScale
+        );
       } else {
         this.elapsedTime = progress * newDur;
-        this.physicsEngine.evaluateAt(
+        stats = this.physicsEngine.evaluateAt(
           this.particleManager.getParticles(),
           this.elapsedTime,
           next,
           { suppressFlash: this.playbackState === 'idle' }
         );
       }
-      this.renderCurrentFrame();
-      this.emitSnapshot(true);
+      this.renderCurrentFrame(stats);
+      this.emitSnapshot(true, stats);
       return;
     }
 
-    if (
+    const visualChanged =
       prev.effects.motionTrails !== next.effects.motionTrails ||
       prev.effects.velocityOpacity !== next.effects.velocityOpacity ||
       prev.effects.landingHighlights !== next.effects.landingHighlights ||
-      prev.effects.preFallDrift !== next.effects.preFallDrift
-    ) {
-      this.physicsEngine.evaluateAt(
+      prev.effects.preFallDrift !== next.effects.preFallDrift ||
+      prev.appearance.opacityScale !== next.appearance.opacityScale ||
+      prev.appearance.backgroundColor !== next.appearance.backgroundColor ||
+      prev.appearance.characterGlow !== next.appearance.characterGlow ||
+      prev.background.style !== next.background.style ||
+      prev.background.ambientParticles !== next.background.ambientParticles ||
+      prev.background.arrivalGlow !== next.background.arrivalGlow;
+
+    if (visualChanged) {
+      this.renderer.invalidateLandedCache();
+      const stats = this.physicsEngine.evaluateAt(
         this.particleManager.getParticles(),
         this.elapsedTime,
         next,
@@ -234,7 +338,7 @@ export class AnimationEngine {
             this.playbackState === 'completed',
         }
       );
-      this.renderCurrentFrame();
+      this.renderCurrentFrame(stats);
     }
   }
 
@@ -289,9 +393,14 @@ export class AnimationEngine {
     this.activeDirection = 'playing';
     this.playbackState = 'playing';
     this.renderer.invalidateLandedCache();
-    this.particleManager.resetAllToSpawn();
-    this.renderCurrentFrame();
-    this.emitSnapshot(true);
+    const stats = this.physicsEngine.evaluateAt(
+      this.particleManager.getParticles(),
+      0,
+      this.config,
+      { suppressFlash: true }
+    );
+    this.renderCurrentFrame(stats);
+    this.emitSnapshot(true, stats);
     this.startLoop();
   }
 
@@ -318,14 +427,16 @@ export class AnimationEngine {
     this.activeDirection = 'playing';
     this.playbackState = 'idle';
     this.renderer.invalidateLandedCache();
-    this.particleManager.resetAllToSpawn();
-    this.renderCurrentFrame();
-    this.emitSnapshot(true);
+    const stats = this.physicsEngine.evaluateAt(
+      this.particleManager.getParticles(),
+      0,
+      this.config,
+      { suppressFlash: true }
+    );
+    this.renderCurrentFrame(stats);
+    this.emitSnapshot(true, stats);
   }
 
-  /**
-   * Deterministically seeks to a normalized timeline progress in `[0, 1]`.
-   */
   public seek(normalizedProgress: number): void {
     if (!this.source || !this.layout) return;
 
@@ -353,7 +464,7 @@ export class AnimationEngine {
       this.playbackState = 'paused';
     }
 
-    this.renderCurrentFrame();
+    this.renderCurrentFrame(stats);
     this.emitSnapshot(true, stats);
   }
 
@@ -368,9 +479,10 @@ export class AnimationEngine {
 
     this.renderer.invalidateLandedCache();
     const stats = this.physicsEngine.snapAll(
-      this.particleManager.getParticles()
+      this.particleManager.getParticles(),
+      this.config.appearance.opacityScale
     );
-    this.renderCurrentFrame();
+    this.renderCurrentFrame(stats);
     this.emitSnapshot(true, stats);
   }
 
@@ -451,7 +563,7 @@ export class AnimationEngine {
         this.elapsedTime,
         this.config
       );
-      this.renderCurrentFrame();
+      this.renderCurrentFrame(stats);
 
       if (stats.allLanded && stats.activeFlashCount === 0) {
         this.elapsedTime = activeDur;
@@ -468,7 +580,7 @@ export class AnimationEngine {
         this.config,
         { suppressFlash: true }
       );
-      this.renderCurrentFrame();
+      this.renderCurrentFrame(stats);
 
       if (this.elapsedTime <= 0 || stats.allWaiting) {
         this.elapsedTime = 0;
@@ -488,31 +600,52 @@ export class AnimationEngine {
     this.rafId = window.requestAnimationFrame(this.tick);
   };
 
-  private renderCurrentFrame(): void {
+  private renderCurrentFrame(precomputedStats?: PhysicsStepStats): void {
     if (!this.ctx || !this.source || !this.layout) return;
     const particles = this.particleManager.getParticles();
+    const activeDur = this.particleManager.getActiveTimelineDuration();
+    const progress =
+      this.playbackState === 'completed' || precomputedStats?.allLanded
+        ? 1
+        : activeDur > 0
+          ? clamp01(this.elapsedTime / activeDur)
+          : 0;
+
     this.lastDrawnCount = this.renderer.renderParticles(
       this.ctx,
       particles,
       this.source.metadata,
       this.layout,
-      this.config.effects
+      {
+        effects: this.config.effects,
+        appearance: this.config.appearance,
+        background: this.config.background,
+        elapsedTime: this.elapsedTime,
+        progress,
+        inspectedCell: this.inspectedCell,
+      }
     );
     this.frameListener?.(this.lastDrawnCount);
   }
 
   private computeStatsFromParticles(): PhysicsStepStats {
     const particles = this.particleManager.getParticles();
+    let activeRegionParticles = 0;
     let waitingCount = 0;
     let fallingCount = 0;
     let settlingCount = 0;
     let landedCount = 0;
     let activeFlashCount = 0;
-    let progressSum = 0;
+    let activeProgressSum = 0;
 
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
-      progressSum += p.progress;
+      if (!p.inActiveRegion) {
+        landedCount++;
+        continue;
+      }
+      activeRegionParticles++;
+      activeProgressSum += p.progress;
       if (p.landFlash > 0) activeFlashCount++;
       if (p.state === 'waiting') waitingCount++;
       else if (p.state === 'falling') fallingCount++;
@@ -520,16 +653,26 @@ export class AnimationEngine {
       else landedCount++;
     }
 
-    const total = particles.length;
     return {
+      activeRegionParticles,
       waitingCount,
       fallingCount,
       settlingCount,
       landedCount,
       activeFlashCount,
-      averageProgress: total > 0 ? progressSum / total : 0,
-      allLanded: total > 0 ? landedCount === total : true,
-      allWaiting: total > 0 ? waitingCount === total : true,
+      averageProgress:
+        activeRegionParticles > 0
+          ? activeProgressSum / activeRegionParticles
+          : 1,
+      allLanded:
+        activeRegionParticles > 0
+          ? landedCount - (particles.length - activeRegionParticles) ===
+            activeRegionParticles
+          : true,
+      allWaiting:
+        activeRegionParticles > 0
+          ? waitingCount === activeRegionParticles
+          : true,
     };
   }
 
@@ -575,6 +718,7 @@ export class AnimationEngine {
       totalTimelineDuration: activeDur,
       progress,
       totalParticles: total,
+      activeRegionParticles: stats.activeRegionParticles,
       waitingCount: stats.waitingCount,
       fallingCount: stats.fallingCount,
       settlingCount: stats.settlingCount,

@@ -35,9 +35,13 @@ export interface Particle {
   driftOffset: number;
   spawnOffset: number;
   swayPhase: number;
+  explosionOffsetX: number;
+  explosionOffsetY: number;
+  inActiveRegion: boolean;
   landFlash: number;
   progress: number;
   opacity: number;
+  renderOpacity: number;
   color: string;
   fontSize: number;
   fontWeight: string;

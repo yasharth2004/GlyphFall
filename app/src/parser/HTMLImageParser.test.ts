@@ -80,11 +80,32 @@ describe('HTMLImageParser', () => {
     expect(parsed.lines[1].map((c) => c.char).join('')).toBe('ZW');
   });
 
-  it('throws clear errors on empty or canvas-only HTML', () => {
+  it('throws clear errors on empty, binary, or canvas-only HTML', () => {
     expect(() => parseHTMLTextImage('')).toThrow(HTMLParseError);
     expect(() => parseHTMLTextImage('<div>   </div>')).toThrow(HTMLParseError);
+    expect(() => parseHTMLTextImage('abc\u0000def')).toThrow(HTMLParseError);
     expect(() =>
       parseHTMLTextImage('<div><canvas width="100" height="100"></canvas></div>')
     ).toThrow(/canvas/i);
+  });
+
+  it('handles single character, unequal row lengths, invalid colors, and legacy <font>', () => {
+    const single = parseHTMLTextImage('<pre>X</pre>');
+    expect(single.metadata.rows).toBe(1);
+    expect(single.metadata.cols).toBe(1);
+    expect(single.characters[0].char).toBe('X');
+
+    const jagged = parseHTMLTextImage(
+      '<pre style="background-color:#000000"><b style="color:notacolor">12345</b>\n<font color="red">A</font>\n<b style="color:#00ff00">  Z</b></pre>'
+    );
+    expect(jagged.metadata.rows).toBe(3);
+    expect(jagged.metadata.cols).toBe(5);
+    expect(jagged.lines[0].length).toBe(5);
+    expect(jagged.lines[0][0].color).toBe('#ffffff');
+    expect(jagged.lines[1].length).toBe(1);
+    expect(jagged.lines[1][0].color).toBe('#ff0000');
+    expect(jagged.lines[2].length).toBe(3);
+    expect(jagged.lines[2][0].isWhitespace).toBe(true);
+    expect(jagged.lines[2][2].color).toBe('#00ff00');
   });
 });
