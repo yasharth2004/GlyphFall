@@ -17,11 +17,15 @@ const BUILTIN_SAMPLES: SampleOption[] = [
   { id: 'index2', label: 'index2.html (100×200)', url: '/samples/index2.html' },
 ];
 
+const BLOCKED_BINARY_EXT =
+  /\.(png|jpe?g|gif|webp|bmp|ico|pdf|zip|gz|tar|mp4|mov|mp3|woff2?|ttf|exe)$/i;
+
 export function App() {
   const [samples] = useState<SampleOption[]>(BUILTIN_SAMPLES);
   const [activeSampleId, setActiveSampleId] = useState<string>('index');
   const [sourceName, setSourceName] = useState<string>('index.html');
   const [source, setSource] = useState<ParsedSourceImage | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [layoutInfo, setLayoutInfo] = useState<{
     layout: LayoutMetrics;
     drawnCount: number;
@@ -35,6 +39,7 @@ export function App() {
     engine,
     snapshot,
     config,
+    activePresetId,
     drawnCount,
     play,
     pause,
@@ -42,7 +47,10 @@ export function App() {
     restart,
     reverse,
     reset,
+    seek,
+    skipToEnd,
     updateConfig,
+    applyPreset,
     resetDefaults,
   } = useAnimationEngine();
 
@@ -64,6 +72,7 @@ export function App() {
   const loadSample = useCallback(
     async (sample: SampleOption) => {
       try {
+        setIsLoading(true);
         setError(null);
         const res = await fetch(sample.url);
         if (!res.ok) {
@@ -76,6 +85,8 @@ export function App() {
         const msg =
           err instanceof Error ? err.message : 'Failed to load sample HTML.';
         setError(msg);
+      } finally {
+        setIsLoading(false);
       }
     },
     [loadHtmlString]
@@ -87,7 +98,14 @@ export function App() {
 
   const handleUploadFile = useCallback(
     async (file: File) => {
+      if (BLOCKED_BINARY_EXT.test(file.name)) {
+        setError(
+          `Unsupported file "${file.name}". Please upload an HTML or plain-text ASCII export file.`
+        );
+        return;
+      }
       try {
+        setIsLoading(true);
         const text = await file.text();
         setActiveSampleId('custom');
         loadHtmlString(text, file.name);
@@ -95,6 +113,8 @@ export function App() {
         const msg =
           err instanceof Error ? err.message : 'Could not read uploaded file.';
         setError(msg);
+      } finally {
+        setIsLoading(false);
       }
     },
     [loadHtmlString]
@@ -109,27 +129,79 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || viewMode !== 'canvas') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
+      if (e.code === 'Escape' && settingsOpen) {
+        setSettingsOpen(false);
         return;
       }
-      e.preventDefault();
+
+      if (viewMode !== 'canvas') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (
-        snapshot.playbackState === 'playing' ||
-        snapshot.playbackState === 'reversing'
+        tag === 'INPUT' ||
+        tag === 'SELECT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'BUTTON' ||
+        target?.isContentEditable
       ) {
-        pause();
-      } else if (snapshot.playbackState === 'paused') {
-        resume();
-      } else {
-        play();
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (
+          snapshot.playbackState === 'playing' ||
+          snapshot.playbackState === 'reversing'
+        ) {
+          pause();
+        } else if (snapshot.playbackState === 'paused') {
+          resume();
+        } else {
+          play();
+        }
+      } else if (
+        e.code === 'KeyR' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        restart();
+      } else if (
+        e.code === 'KeyB' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        reverse();
+      } else if (e.code === 'End') {
+        e.preventDefault();
+        skipToEnd();
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        seek(Math.max(0, snapshot.progress - 0.05));
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        seek(Math.min(1, snapshot.progress + 0.05));
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode, snapshot.playbackState, play, pause, resume]);
+  }, [
+    viewMode,
+    settingsOpen,
+    snapshot.playbackState,
+    snapshot.progress,
+    play,
+    pause,
+    resume,
+    restart,
+    reverse,
+    skipToEnd,
+    seek,
+  ]);
 
   useEffect(() => {
     let dragCounter = 0;
@@ -176,14 +248,36 @@ export function App() {
   const activeDrawnCount =
     viewMode === 'canvas' ? drawnCount : (layoutInfo?.drawnCount ?? 0);
 
+  const noRenderableParticlesNotice =
+    source &&
+    viewMode === 'canvas' &&
+    snapshot.totalParticles === 0 &&
+    !error
+      ? source.metadata.invisibleColorCharacters > 0
+        ? 'All non-whitespace characters match the background color. Enable "Animate invisible characters" in Settings to display them.'
+        : 'This HTML file contains only whitespace characters and has no visible glyphs to animate.'
+      : null;
+
   return (
     <main className="app-shell">
+      {isLoading && (
+        <div className="loading-pill" role="status" aria-live="polite">
+          Parsing HTML source…
+        </div>
+      )}
+
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
           <button type="button" onClick={() => setError(null)}>
             Dismiss
           </button>
+        </div>
+      )}
+
+      {noRenderableParticlesNotice && (
+        <div className="error-banner" role="status">
+          <span>{noRenderableParticlesNotice}</span>
         </div>
       )}
 
@@ -196,7 +290,9 @@ export function App() {
           source={source}
           includeInvisibleCharacters={config.includeInvisibleCharacters}
           engine={engine}
-          showIdleHint={snapshot.playbackState === 'idle'}
+          showIdleHint={
+            snapshot.playbackState === 'idle' && snapshot.totalParticles > 0
+          }
           onLayoutComputed={handleLayoutComputed}
           onRenderError={setError}
         />
@@ -223,7 +319,7 @@ export function App() {
       )}
 
       {source && viewMode === 'canvas' && (
-        <ProgressIndicator snapshot={snapshot} />
+        <ProgressIndicator snapshot={snapshot} onSeek={seek} />
       )}
 
       {source && (
@@ -257,6 +353,8 @@ export function App() {
       <SettingsPanel
         isOpen={settingsOpen}
         config={config}
+        activePresetId={activePresetId}
+        onApplyPreset={applyPreset}
         onUpdateConfig={updateConfig}
         onResetDefaults={resetDefaults}
       />
@@ -264,6 +362,7 @@ export function App() {
       <AnimationControls
         samples={samples}
         activeSampleId={activeSampleId}
+        isLoading={isLoading}
         onSelectSample={loadSample}
         onUploadFile={handleUploadFile}
         viewMode={viewMode}
@@ -271,12 +370,14 @@ export function App() {
         playbackState={snapshot.playbackState}
         pattern={config.pattern}
         speed={config.speed}
+        hasParticles={snapshot.totalParticles > 0}
         onPlay={play}
         onPause={pause}
         onResume={resume}
         onRestart={restart}
         onReverse={reverse}
         onReset={reset}
+        onSkipToEnd={skipToEnd}
         onChangePattern={(pattern) => updateConfig({ pattern })}
         onChangeSpeed={(speed) => updateConfig({ speed })}
         settingsOpen={settingsOpen}

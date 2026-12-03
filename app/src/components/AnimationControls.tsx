@@ -18,6 +18,7 @@ const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2, 3];
 export interface AnimationControlsProps {
   samples: SampleOption[];
   activeSampleId: string;
+  isLoading: boolean;
   onSelectSample: (sample: SampleOption) => void;
   onUploadFile: (file: File) => void;
   viewMode: ViewMode;
@@ -25,12 +26,14 @@ export interface AnimationControlsProps {
   playbackState: PlaybackState;
   pattern: SpawnPattern;
   speed: number;
+  hasParticles: boolean;
   onPlay: () => void;
   onPause: () => void;
   onResume: () => void;
   onRestart: () => void;
   onReverse: () => void;
   onReset: () => void;
+  onSkipToEnd: () => void;
   onChangePattern: (pattern: SpawnPattern) => void;
   onChangeSpeed: (speed: number) => void;
   settingsOpen: boolean;
@@ -40,6 +43,7 @@ export interface AnimationControlsProps {
 export function AnimationControls({
   samples,
   activeSampleId,
+  isLoading,
   onSelectSample,
   onUploadFile,
   viewMode,
@@ -47,12 +51,14 @@ export function AnimationControls({
   playbackState,
   pattern,
   speed,
+  hasParticles,
   onPlay,
   onPause,
   onResume,
   onRestart,
   onReverse,
   onReset,
+  onSkipToEnd,
   onChangePattern,
   onChangeSpeed,
   settingsOpen,
@@ -64,16 +70,19 @@ export function AnimationControls({
     playbackState === 'playing' || playbackState === 'reversing';
   const isPaused = playbackState === 'paused';
   const isIdle = playbackState === 'idle';
+  const isCompleted = playbackState === 'completed';
 
   return (
     <nav className="hud-bar" aria-label="Animation and source controls">
       {isCanvasMode && (
         <>
-          <div className="hud-group">
+          <div className="hud-group" role="group" aria-label="Playback controls">
             <button
               type="button"
-              className={`hud-btn ${playbackState === 'idle' ? 'primary' : ''}`}
-              disabled={playbackState === 'playing'}
+              className={`hud-btn ${isIdle ? 'primary' : ''}`}
+              disabled={!hasParticles || playbackState === 'playing'}
+              title="Play animation (Space)"
+              aria-label="Play animation"
               onClick={onPlay}
             >
               Play
@@ -82,6 +91,8 @@ export function AnimationControls({
               type="button"
               className="hud-btn"
               disabled={!isRunning}
+              title="Pause animation (Space)"
+              aria-label="Pause animation"
               onClick={onPause}
             >
               Pause
@@ -90,17 +101,28 @@ export function AnimationControls({
               type="button"
               className={`hud-btn ${isPaused ? 'primary' : ''}`}
               disabled={!isPaused}
+              title="Resume animation (Space)"
+              aria-label="Resume animation"
               onClick={onResume}
             >
               Resume
             </button>
-            <button type="button" className="hud-btn" onClick={onRestart}>
+            <button
+              type="button"
+              className="hud-btn"
+              disabled={!hasParticles}
+              title="Restart from beginning (R)"
+              aria-label="Restart animation"
+              onClick={onRestart}
+            >
               Restart
             </button>
             <button
               type="button"
               className={`hud-btn ${playbackState === 'reversing' ? 'active' : ''}`}
-              disabled={isIdle}
+              disabled={!hasParticles || isIdle}
+              title="Reverse playback (B)"
+              aria-label="Reverse animation"
               onClick={onReverse}
             >
               Reverse
@@ -108,7 +130,19 @@ export function AnimationControls({
             <button
               type="button"
               className="hud-btn"
+              disabled={!hasParticles || isCompleted}
+              title="Skip to completed image (End)"
+              aria-label="Skip to completion"
+              onClick={onSkipToEnd}
+            >
+              Complete
+            </button>
+            <button
+              type="button"
+              className="hud-btn"
               disabled={isIdle}
+              title="Reset to empty black screen"
+              aria-label="Reset animation"
               onClick={onReset}
             >
               Reset
@@ -150,11 +184,12 @@ export function AnimationControls({
         </>
       )}
 
-      <div className="hud-group">
+      <div className="hud-group" role="group" aria-label="Source files">
         {samples.map((sample) => (
           <button
             key={sample.id}
             type="button"
+            disabled={isLoading}
             className={`hud-btn ${activeSampleId === sample.id ? 'active' : ''}`}
             onClick={() => onSelectSample(sample)}
           >
@@ -163,6 +198,7 @@ export function AnimationControls({
         ))}
         <button
           type="button"
+          disabled={isLoading}
           className="hud-btn"
           onClick={() => fileInputRef.current?.click()}
         >
@@ -173,6 +209,7 @@ export function AnimationControls({
           type="file"
           accept=".html,.htm,text/html"
           hidden
+          aria-label="Upload HTML ASCII file"
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) {
@@ -185,7 +222,7 @@ export function AnimationControls({
 
       <span className="hud-divider" aria-hidden="true" />
 
-      <div className="hud-group">
+      <div className="hud-group" role="group" aria-label="View mode">
         <button
           type="button"
           className={`hud-btn ${viewMode === 'canvas' ? 'active' : ''}`}
@@ -214,6 +251,8 @@ export function AnimationControls({
       <button
         type="button"
         className={`hud-btn ${settingsOpen ? 'active' : ''}`}
+        aria-expanded={settingsOpen}
+        aria-label="Toggle animation settings"
         onClick={onToggleSettings}
       >
         Settings

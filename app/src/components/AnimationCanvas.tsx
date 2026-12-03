@@ -31,6 +31,9 @@ export function AnimationCanvas({
     staticRendererRef.current = new CanvasRenderer();
   }
 
+  const staticIncludeRef = useRef(includeInvisibleCharacters);
+  staticIncludeRef.current = includeInvisibleCharacters;
+
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -62,7 +65,7 @@ export function AnimationCanvas({
             ctx,
             source,
             layout,
-            { includeInvisibleCharacters }
+            { includeInvisibleCharacters: staticIncludeRef.current }
           );
           onLayoutComputed?.(layout, drawnCount);
         }
@@ -88,8 +91,8 @@ export function AnimationCanvas({
     };
   }, [
     source,
-    includeInvisibleCharacters,
     engine,
+    ...(engine ? [] : [includeInvisibleCharacters]),
     onLayoutComputed,
     onRenderError,
   ]);

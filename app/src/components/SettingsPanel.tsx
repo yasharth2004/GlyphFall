@@ -1,4 +1,5 @@
 import {
+  ANIMATION_PRESETS,
   SPAWN_PATTERN_OPTIONS,
   type AnimationConfig,
   type SpawnPattern,
@@ -8,6 +9,8 @@ import {
 export interface SettingsPanelProps {
   isOpen: boolean;
   config: AnimationConfig;
+  activePresetId: string;
+  onApplyPreset: (presetId: string) => void;
   onUpdateConfig: (partial: Partial<AnimationConfig>) => void;
   onResetDefaults: () => void;
 }
@@ -108,6 +111,8 @@ const EFFECT_TOGGLES: { key: keyof VisualEffectsConfig; label: string }[] = [
 export function SettingsPanel({
   isOpen,
   config,
+  activePresetId,
+  onApplyPreset,
   onUpdateConfig,
   onResetDefaults,
 }: SettingsPanelProps) {
@@ -128,6 +133,22 @@ export function SettingsPanel({
         >
           Defaults
         </button>
+      </div>
+
+      <div className="settings-section">
+        <h3 className="settings-subtitle">Presets</h3>
+        <div className="preset-grid">
+          {ANIMATION_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className={`preset-btn ${activePresetId === preset.id ? 'active' : ''}`}
+              onClick={() => onApplyPreset(preset.id)}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="settings-section">
