@@ -565,7 +565,15 @@ export class AnimationEngine {
       );
       this.renderCurrentFrame(stats);
 
-      if (stats.allLanded && stats.activeFlashCount === 0) {
+      // Complete from the timeline boundary as well as the sampled particle
+      // state. This guarantees playback cannot remain "playing" if floating
+      // point rounding leaves a landing flash infinitesimally above zero.
+      const reachedPlaybackEnd =
+        this.elapsedTime >= activeDur + flashTail - 1e-6;
+      if (
+        reachedPlaybackEnd ||
+        (stats.allLanded && stats.activeFlashCount === 0)
+      ) {
         this.elapsedTime = activeDur;
         this.playbackState = 'completed';
         this.stopLoop();

@@ -46,6 +46,50 @@ function createMockCanvasCtx(): CanvasRenderingContext2D {
 }
 
 describe('ParticleManager & PhysicsEngine', () => {
+  it('finishes playback after the landing flash tail and allows replay', () => {
+    const source = parseHTMLTextImage(
+      '<pre style="font-size:9px;background-color:#000000"><b style="color:#ffffff">10101</b></pre>'
+    );
+    const layout = computeLayoutMetrics(source.metadata, 800, 600);
+    const engine = new AnimationEngine();
+
+    let rafCallback: FrameRequestCallback | null = null;
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      rafCallback = cb;
+      return 1;
+    });
+    window.cancelAnimationFrame = vi.fn();
+
+    try {
+      engine.setCanvasContext(createMockCanvasCtx(), null);
+      engine.setSource(source, layout);
+      engine.play();
+
+      let timestamp = 0;
+      let guard = 0;
+      while (engine.getPlaybackState() === 'playing' && guard < 2000) {
+        const frame = rafCallback;
+        expect(frame).not.toBeNull();
+        timestamp += 50;
+        frame!(timestamp);
+        guard++;
+      }
+
+      expect(guard).toBeLessThan(2000);
+      expect(engine.getPlaybackState()).toBe('completed');
+
+      engine.play();
+      expect(engine.getPlaybackState()).toBe('playing');
+      expect(engine.getParticles().every((particle) => particle.state === 'waiting')).toBe(true);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      engine.dispose();
+    }
+  });
+
   it('spawns all visible characters from index.html above viewport with distributed heights', () => {
     const source = parseHTMLTextImage(loadSample('index.html'));
     const layout = computeLayoutMetrics(source.metadata, 1280, 720);
